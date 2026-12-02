@@ -12,20 +12,20 @@
 | 项目 | 要求 |
 |---|---|
 | 操作系统 | Windows 10/11 x64（当前仅支持 Windows） |
-| Rust | 1.99.0（见 `rust-toolchain.toml`；edition 2024 最低要求 1.85） |
+| Rust | 1.99.0（见 `rust-toolchain.toml`；egui/eframe 0.38 要求 ≥ 1.95） |
 | 工具链 | MSVC（rustup 默认 `stable-x86_64-pc-windows-msvc` 即可） |
-| WebView2 | Windows 11 自带；Windows 10 需安装 Evergreen Runtime |
-| 其他 | 不需要 GMP / CMake / Node.js |
+| Windows SDK | 可选；提供 `rc.exe` 才能把 `static/bignum.ico` 写入 exe（缺失时构建仍成功，只打警告） |
+| 其他 | 不需要 GMP / CMake / Node.js / WebView2 |
 
 ```powershell
 git clone https://github.com/lcr12512/Bignum_calc_in_rust.git
 cd bignumcalc
 cargo run --release      # 开发运行
-cargo test               # 引擎单元测试
+cargo test               # 引擎与外壳单元测试
 ```
 
-> `vendor/cookie` 是刻意 vendored 的依赖（绕过部分安全软件对构建脚本的拦截），
-> 修改依赖前请先阅读 `THIRD_PARTY_NOTICES.md`，不要随手删除该目录。
+> `static/IonCalculator.png` 是应用图标源图，`static/bignum.ico` 由它生成并由 `build.rs` 写入 exe 资源；
+> 替换图标时请同时更新两者，并保持 PNG 为方形、alpha 通道完整。
 
 ## 提交前自检
 
@@ -42,7 +42,7 @@ cargo build --release --locked
 
 1. 一个 PR 只做一件事，标题用中文或英文均可，建议遵循 `类型: 简述`（如 `fix: 修复 sum 边界溢出`）。
 2. 涉及计算语义的改动必须新增或更新 `src/engine.rs` 中的单元测试，并说明数学依据。
-3. 涉及 UI 的改动请附截图（亮/暗色各一张更佳），并确认键盘操作、焦点态、`prefers-reduced-motion` 未被破坏。
+3. 涉及 UI 的改动请附截图，并确认键盘操作、焦点态与窄窗口（900×620）布局未被破坏。
 4. 不要提交 `target/`、`dist/`、exe、zip 等产物（已在 `.gitignore` 中忽略）。
 5. 提交即表示你同意以 **MIT** 许可证授权你的贡献（inbound = outbound）。
 

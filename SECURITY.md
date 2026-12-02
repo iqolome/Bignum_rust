@@ -29,8 +29,8 @@
 ## 已知的安全边界
 
 - 本程序是**单机桌面应用**：不联网、不加载远程内容、不写注册表，
-  仅使用 `%LOCALAPPDATA%\BIGNUM\` 作为 WebView2 缓存目录。
+  仅使用 `%LOCALAPPDATA%\BIGNUM\state.json` 保存表达式、精度与最近的历史记录。
+- 界面由 egui 直接绘制，不存在 WebView、网页脚本、IPC 或自定义协议等攻击面。
 - 计算引擎对用户输入做了资源上限保护（输出位数、求和项数、积分求值次数与时间预算），
   但极端输入仍可能长时间占用 CPU 或消耗大量内存——这属于设计内行为，不作为安全漏洞处理。
-- 便携包内的 `MicrosoftEdgeWebview2Setup.exe` 来自 Microsoft 官方下载地址，
-  其完整性由 WebView2 自身的签名保证；本项目不修改该文件。
+- 构建期的 exe 图标资源由 Windows SDK 的 `rc.exe` 生成；运行时不依赖任何外部组件。

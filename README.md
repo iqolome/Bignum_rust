@@ -5,11 +5,11 @@
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D4)](https://github.com/lcr12512/Bignum_calc_in_rust/releases)
 [![Rust](https://img.shields.io/badge/rust-1.99.0-orange)](rust-toolchain.toml)
 
-> **Windows 10/11 x64 · 单文件免安装 · 运行时不联网**。Rust + [dashu](https://crates.io/crates/dashu) 计算内核，WebView2 界面。以 **MIT** 许可证开源，欢迎 Issue 与 PR。
+> **Windows 10/11 x64 · 单文件免安装 · 运行时不联网**。Rust + [dashu](https://crates.io/crates/dashu) 计算内核，[egui](https://github.com/emilk/egui) 原生 GPU 界面。以 **MIT** 许可证开源，欢迎 Issue 与 PR。
 
 一个运行于 Windows 的 GUI 大数计算器。核心卖点是**真正的任意精度**：一次算出 `10^3000000`（300 万位十进制整数）只需约 0.25 秒；`10000!` 秒出 35,660 位精确整数。加、减、乘、取余、阶乘与正整数乘方均为**精确整数结果**；除法、对数、无理数常数与导数结果精确到用户指定的有效数字（1–5000 位，默认 60 位）。
 
-界面为中文，单窗口、免安装；运行时不联网（仅当目标机缺少 WebView2 运行时时，需联网安装该运行时）。
+界面为中文，单窗口、免安装；运行时不联网，也**不依赖 WebView2、浏览器内核或任何系统运行时**（egui 直接绘制，静态 CRT 链接）。
 
 ---
 
@@ -18,9 +18,9 @@
 | 层 | 选型 | 说明 |
 |---|---|---|
 | 计算内核 | **Rust + dashu 0.6** | 纯 Rust 任意精度整数/浮点库（原生替代 GMP/MPFR），自带快速乘法、Chudnovsky π 与快速十进制转换；MSVC 工具链直接编译，无需 GMP/MSYS2 |
-| 窗口外壳 | **tao 0.37 + wry 0.57** | tao 负责 Windows 窗口与事件循环，wry 嵌入系统 **WebView2** 渲染前端 |
-| 前端界面 | 原生 HTML/CSS/JS | 三个文件（index.html / style.css / app.js）通过 `include_str!` 编译进 exe，自定义 `bignum://` 协议加载，零网络依赖 |
-| 前后端通信 | WebView2 IPC（JSON） | `window.ipc.postMessage` 上行；Rust 用 `evaluate_script` 下行推送阶段进度与结果 |
+| 窗口外壳 | **eframe 0.38（winit + wgpu）** | 原生 Windows 窗口与事件循环；GPU 直接绘制，不加载 WebView2 / 浏览器内核 |
+| 界面 | **egui 0.38** | 立即模式 GUI，全部控件用 Rust 绘制；无 HTML/CSS/JS、无 IPC、无 CSP 注入面 |
+| 计算线程 | `std::thread` + `mpsc` 通道 | 计算在工作线程执行，阶段进度/结果通过通道回传，`Context::request_repaint` 唤醒界面 |
 | 便捷能力 | arboard / rfd | 系统剪贴板复制、原生“另存为”导出 .txt |
 | 便携性 | 静态 CRT | `.cargo/config.toml` 开启 `+crt-static`，目标机器无需安装 VC++ 运行库 |
 
@@ -28,15 +28,13 @@
 
 ```
 用户按下“＝ 计算”
-      │  JSON: {cmd:"eval", expr:"sum(k^2, k, 1, 1000)", precision:60}
+      │  （纯 Rust 调用：BignumApp::compute）
       ▼
-Rust 主线程（tao 事件循环）──► 新建工作线程执行 engine::eval
-      │                              │  词法 → 语法树 → 求值（阶段进度回调）
-      │◄────────── EventLoopProxy ◄──┘
+UI 线程（egui）──► 新建工作线程执行 engine::eval
+      │                    │  词法 → 语法树 → 求值（阶段进度回调）
+      │◄──── mpsc 通道 ◄────┘
       ▼
-webview.evaluate_script("window.__bignum_recv({...})")
-      ▼
-前端渲染：位数巨幕、科学计数法、首尾预览、精确商/余、耗时
+egui 重绘：位数巨幕、科学计数法、首尾预览、精确商/余、耗时
 ```
 
 ### 表达式引擎实现（`src/engine.rs`）
@@ -44,46 +42,46 @@ webview.evaluate_script("window.__bignum_recv({...})")
 1. **词法分析**：归一化输入（全角数字/符号、`×÷−`、`π`、`Σ` 等映射），扫描出数字字面量、标识符与运算符。
 2. **递归下降语法分析**，优先级从低到高：
    `expr → term → unary → power → postfix → primary`
-   支持右结合幂 `2^3^2`、后缀阶乘 `n!`、隐式乘法 `2π`、`2(3+4)`、科学计数法 `1e3000000`。
+   支持右结合幂 `2^3^2`、后缀阶乘 `n!`、隐式乘法 `2π`、`2(3+4)`、科学计数法 `1.5e6`。
 3. **求值器**采用整/浮双态值 `Val::Int(IBig) | Val::Dec(Real)`：
    - 两侧都是整数且运算封闭（`+ - × % ^(非负整数指数) !`）时走**精确整数路径**；
    - 否则提升为高精度二进制浮点 `Real`（工作精度 = 请求位数 × 3.322 + 40 位保护），最终按请求位数四舍五入并以十进制输出。
 4. **超大阶乘的 Stirling 路径**：当 `n!` 的精确十进制会超过 1 亿位（`n` 约大于 1350 万，或 `n` 超出 64 位整数）时，改用
    `ln(n!) = n·ln n − n + ½·ln(2πn) + Σ B₂ₖ / (2k(2k−1)·n^(2k−1))`
    计算对数：Bernoulli 数按需用精确有理数递推生成并缓存（最多 B₃₂₀），修正项加到小于目标精度为止；随后换算出科学计数法尾数、十进制位数与 log₁₀/ln 值。`π` 由 dashu 的 Chudnovsky 算法按需精度提供。
-5. **进度回调**：乘方逐位平方/乘、求和逐项累加都会把比例回传前端，界面显示实时进度条与耗时。
+5. **进度回调**：乘方逐位平方/乘、求和逐项累加都会把比例回传界面，界面显示实时进度条与耗时。
 6. **数值积分**使用 tanh-sinh（双指数）求积：有限区间做 `x = c + s·tanh((π/2)·sinh t)` 变换；无穷限先做 `x = a ± e^s` 变换，再对 `s ∈ (−∞, ∞)` 做双指数求积；每层把步长减半并比较相邻结果，误差小于目标精度即收敛，节点截断以项幅值低于目标精度为准，并输出估计误差与函数求值次数。
 
 ### 大结果的内存策略
 
 - 计算在工作线程完成，完整结果字符串保存在 Rust 侧（`Arc<Mutex<Store>>`）。
-- 下发到网页的只有**首 2400 字符 + 尾 2400 字符 + 被省略位数**，因此上千万位结果也不会撑爆 WebView。
-- “复制全部 / 导出 .txt”通过 IPC 回到 Rust，由 arboard / 文件系统直接处理完整字符串（实测把 3,000,001 字符完整写入剪贴板）。
+- 界面每帧只拿到**首 2400 字符 + 尾 2400 字符 + 被省略位数**，因此上千万位结果也不会拖慢重绘。
+- “复制全部 / 导出 .txt”直接由 arboard / 文件系统处理完整字符串（实测把 3,000,001 字符完整写入剪贴板）。
 
 ### 平台支持
 
 | 平台 | 状态 |
 |---|---|
 | Windows 11 x64 | ✅ 主要支持 |
-| Windows 10 x64（22H2 及以上） | ✅ 需 Microsoft Edge WebView2 Runtime（安装包内附官方引导程序） |
+| Windows 10 x64（22H2 及以上） | ✅ 无需 WebView2，无需 VC++ 运行库 |
 | Windows ARM64 | ⚠️ 未测试（可按 x64 模拟运行） |
-| macOS / Linux | ❌ 暂不支持（外壳依赖 tao + wry，可移植但未验证） |
+| macOS / Linux | ❌ 暂不支持（外壳与打包脚本仅针对 Windows） |
 
 ### 许可证
 
-本项目以 [MIT License](LICENSE) 发布：可自由使用、修改、分发（含商业用途），仅需保留版权声明与许可声明。**MIT 仅覆盖本项目自身代码**（`src/`、`ui/` 等）；`vendor/cookie` 是第三方代码（cookie 0.18.2，MIT OR Apache-2.0，经本项目小幅修改），其许可不变。
+本项目以 [MIT License](LICENSE) 发布：可自由使用、修改、分发（含商业用途），仅需保留版权声明与许可声明。**MIT 仅覆盖本项目自身代码**（`src/`、`static/` 等）；第三方依赖按其各自许可证授权。
 
-第三方依赖的完整清单、许可证全文与修改声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)；`vendor/cookie` 的修改记录见 [vendor/cookie/VENDORED.md](vendor/cookie/VENDORED.md)。
+第三方依赖的完整清单与许可证全文见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
 
 ### 第三方组件与隐私
 
-- **WebView2 Runtime** 由 Microsoft 提供并自动更新（Evergreen 模式），受 Microsoft 的 WebView2 Runtime 许可条款约束；本程序随包附带的 `MicrosoftEdgeWebview2Setup.exe` 是 Microsoft 官方引导程序（未做修改），仅在目标机缺少运行时时用于在线安装。
+- 界面完全由 [egui](https://github.com/emilk/egui) 绘制，不加载 WebView2、浏览器内核或任何网页内容；程序运行时不发起网络请求。
 - **Microsoft Defender SmartScreen 默认开启**。Windows 可能依据 Microsoft 隐私声明收集/发送关于应用启动的信息：<https://aka.ms/privacy> 。
-- 本程序本身不收集任何数据、不联网上报；用户数据仅存于 `%LOCALAPPDATA%\BIGNUM\`（WebView2 缓存与界面历史记录），删除该目录即可清除。
+- 本程序本身不收集任何数据、不联网上报；用户数据仅存于 `%LOCALAPPDATA%\BIGNUM\state.json`（表达式、精度与最近 12 条历史），删除该文件即可清除。
 
 ### 发布与下载
 
-发布产物（exe、便携包 zip、WebView2 引导程序）**不进入 git 历史**，统一通过 [GitHub Releases](https://github.com/lcr12512/Bignum_calc_in_rust/releases) 分发，并提供 SHA256 校验文件。
+发布产物（exe、便携包 zip）**不进入 git 历史**，统一通过 [GitHub Releases](https://github.com/lcr12512/Bignum_calc_in_rust/releases) 分发，并提供 SHA256 校验文件。
 
 ---
 
@@ -150,7 +148,7 @@ webview.evaluate_script("window.__bignum_recv({...})")
 ### 输入容错与保护
 
 - **普通计算器输入方式**：屏幕键盘直接输入（数字、运算符、函数键），同时也支持键盘直接敲表达式；`Enter` 或 `Ctrl+Enter` 计算。
-- 支持 `e` 记法（`1e3000000`）、小数科学计数法（`2.5e3`）、隐式乘法（`2π`、`2(3+4)`）、全角数字与全角符号。
+- 支持 `e` 记法（`1e6`）、小数科学计数法（`2.5e3`）、隐式乘法（`2π`、`2(3+4)`）、全角数字与全角符号。
 - 单次输出上限 **1 亿位**（超出时给出预计位数并拒绝，防止内存耗尽）；指数超过 2^64 直接拒绝。
 - 求和保护：项数上限 500 万项、累计位数上限 1 亿位、时间预算 120 秒；阶乘的精确路径要求 `n ≤ 2000 万` 且位数不超过 1 亿位，超出自动切换到 Stirling 对数阶乘。
 
@@ -177,23 +175,20 @@ webview.evaluate_script("window.__bignum_recv({...})")
 
 ## 4. 界面设计
 
-前端遵循统一的动效与可访问性规范（静止帧优先、真实物理动效、完整状态矩阵、`prefers-reduced-motion` 降级）：
+界面由 egui 立即模式绘制，保持旧版的视觉语言与状态矩阵：
 
-- **静止帧优先**：三区仪表盘（01 输入台 / 02 结果台 / 03 轨道记录）、技术制图网格底衬、角落刻度、超大字号对比（结果位数 84px vs 正文 14px）、单一暖铜色 accent + 中性冷灰底，无紫渐变/无假 UI 金属框等 AI 塑料感特征。
-- **真实物理动效**：
-  - 结果位数用弹簧计数（原生 rAF 弹簧，stiffness 68、阻尼比 0.88，`dt` 钳制到 1/30 保证帧率无关）；
-  - 按键按压 `scale(.97)` ≤ 90 ms；计算主键有按压反馈与标签原地替换的等待态；
-  - 结果面板 `clip-path` 揭幕 520 ms；错误状态 220 ms 轻微抖动；数字面板入场后用 scale 回弹安定。
-- **完整状态矩阵**：hover（仅指针设备）、`:focus-visible` 可见焦点环、`:active` 真按压、加载中（标签原地替换 + 宽度锁定 + 不确定/确定进度条）、禁用、错误（紧贴原因、不只靠颜色）、空状态（设计过的引导文案）。
+- **静止帧优先**：三区仪表盘（01 输入台 / 02 结果台 / 03 轨道记录）、技术制图风格细线、超大字号对比（结果位数 46px vs 正文 14px）、单一暖铜色 accent + 中性冷灰底，无紫渐变、无假 UI 金属框等塑料感特征。
+- **品牌图标**：`static/IonCalculator.png` 编译期嵌入 exe，按 alpha 通道重着色为暖铜色，同时用于窗口/任务栏图标与标题区品牌标记；`static/bignum.ico` 作为 exe 文件图标资源。
+- **完整状态矩阵**：hover、按下、加载中（主计算键原地切换“计算中 ⋯”、确定/不确定进度条）、禁用、错误（紧贴原因、不只靠颜色）、空状态（设计过的引导文案）。
 - **持久化成功回执**：复制/导出成功不会弹过期即消失的 toast，而是在结果区留下带时间的持久回执。
-- **无障碍与降级**：`prefers-reduced-motion` 下全部动画降级为直接落位；`tabular-nums` 等宽数字；`role=status` / `aria-live` 状态播报；`lang="zh-Hans"`。
-- 历史记录（轨道记录）持久化在本地，点击可回填该次计算的表达式与精度。
+- **无障碍**：控件默认可聚焦、可用 Tab 遍历；等宽数字；状态文本随计算阶段变化（`计算中 · 求和` 等）。
+- **历史记录（轨道记录）**：最近 12 条计算持久化到 `%LOCALAPPDATA%\BIGNUM\state.json`，点击卡片可回填表达式与精度。
 
 ---
 
 ## 5. 使用方法
 
-1. 双击 `bignumcalc.exe` 启动（首次启动约 1–2 秒加载 WebView2）。
+1. 双击 `bignumcalc.exe` 启动（无需 WebView2，冷启动通常不到 1 秒）。
 2. 用屏幕键盘或键盘输入表达式（两者可混用），按 `＝ 计算` / `Enter` / `Ctrl+Enter`。
 3. 典型示例：
    - `10^3000000` → 3,000,001 位精确整数；
@@ -205,7 +200,7 @@ webview.evaluate_script("window.__bignum_recv({...})")
    - `sum(1/k^2, k, 1, 10000)` → 高精度逼近 π²/6；
    - `diff(x^3, x, 2)` → 切线斜率 12；
    - `ln(2)`（有效数字 80）→ 0.693147…（80 位）；
-   - `1e3000000 ÷ 7` → 近似小数 + 精确整数商 Q 与余数 R；
+   - `10^3000000 ÷ 7` → 近似小数 + 精确整数商 Q 与余数 R；
    - `2π`、`e^10`、`log(8, 2)`、`10 % 3`、`2^-10`。
 4. 结果区操作：`复制全部`（直接写入系统剪贴板）、`导出 .txt`（原生另存为对话框）；结果位数过大时界面只显示首尾，“省略 N 位”提示确切的位数。
 5. 底部“轨道记录”保留最近 12 次计算，点击任意一条可回填表达式与精度。
@@ -213,17 +208,21 @@ webview.evaluate_script("window.__bignum_recv({...})")
 ### 屏幕键盘
 
 ```
- C    ⌫    (    )    π    ln
+ C    ←    (    )    π    ln
  7    8    9    ÷    e    log
  4    5    6    ×    ^    n!
  1    2    3    −    %    Σ
  0    .    k    +    x    d/dx
+ ∫ 积分（整行）
  ＝ 计算（整行）
 ```
 
+> 键盘拥有完整的编辑能力（光标、选区、复制粘贴）；屏幕键盘的按键与 `←`（退格）作用在表达式末尾。
+
 ### 开发者冒烟钩子（可选）
 
-设置环境变量 `BIGNUM_SMOKE` 启动时可自动执行一次算例用于回归验证：
+设置环境变量 `BIGNUM_SMOKE` 启动时会自动填入算例、执行一次计算、把结果复制到剪贴板，并向 stderr 打印一行
+`BIGNUM_SMOKE <case> OK kind=… digits=…`（失败时打印 `FAIL`），可用于脚本化回归：
 
 ```
 set BIGNUM_SMOKE=1      & bignumcalc.exe   # 10^3000000
@@ -234,7 +233,7 @@ set BIGNUM_SMOKE=sum    & bignumcalc.exe   # sum(k^2, k, 1, 10000)
 set BIGNUM_SMOKE=diff   & bignumcalc.exe   # diff(x^3, x, 2)
 set BIGNUM_SMOKE=integ  & bignumcalc.exe   # integ(e^(-x^2), x, -inf, inf)
 set BIGNUM_SMOKE=ln     & bignumcalc.exe   # ln(2)，80 位
-set BIGNUM_SMOKE=div    & bignumcalc.exe   # 1e3000000 / 7，80 位
+set BIGNUM_SMOKE=div    & bignumcalc.exe   # 10^3000000 / 7，80 位
 set BIGNUM_SMOKE=log    & bignumcalc.exe   # log(2)，80 位
 ```
 
@@ -247,22 +246,19 @@ set BIGNUM_SMOKE=log    & bignumcalc.exe   # log(2)，80 位
 
 ```
 BIGNUM-calculator-vX.Y.Z-win64\
-├── bignumcalc.exe                 主程序（静态 CRT，免安装）
-├── MicrosoftEdgeWebview2Setup.exe WebView2 运行时在线安装引导（约 1.8 MB，仅在目标机缺失时需要）
-├── README.md                      本说明
-├── LICENSE                        MIT 许可证
-└── THIRD_PARTY_NOTICES.md         第三方组件声明
+├── bignumcalc.exe          主程序（静态 CRT，免安装，内嵌应用图标）
+├── README.md               本说明
+├── LICENSE                 MIT 许可证
+└── THIRD_PARTY_NOTICES.md  第三方组件声明
 ```
 
 步骤：
 
 1. 把整个 `BIGNUM-calculator-vX.Y.Z-win64` 文件夹复制到目标电脑任意位置（U 盘、桌面均可）。
-2. 直接双击 `bignumcalc.exe`。
-   - **Windows 11** 与更新过的 **Windows 10** 通常已内置 WebView2，可直接使用；
-   - 若程序弹窗提示“缺少 WebView2 运行时”，双击同目录的 `MicrosoftEdgeWebview2Setup.exe` 联机安装（约 2 MB），完成后重新打开即可。
-3. 程序不写注册表、不改系统设置；唯一的用户数据（WebView2 缓存与历史记录）写入 `%LOCALAPPDATA%\BIGNUM\`，删除该目录即可彻底清理。
+2. 直接双击 `bignumcalc.exe`。不需要 WebView2、不需要 VC++ 运行库、不需要联网。
+3. 程序不写注册表、不改系统设置；唯一的用户数据写入 `%LOCALAPPDATA%\BIGNUM\state.json`，删除该文件即可彻底清理。
 
-系统要求：64 位 Windows 10/11。
+系统要求：64 位 Windows 10/11；支持 DirectX 12 或 Vulkan 的显卡驱动（Windows 10/11 默认满足）。
 
 ---
 
@@ -276,42 +272,40 @@ cargo build --release --locked                 # 产物：target\release\bignumc
 cargo run --release                            # 开发运行
 ```
 
-- 前置条件：Rust MSVC 工具链（rustup 默认安装即可，版本要求 ≥ 1.88）；不需要 GMP、CMake、Node 等额外环境。
+- 前置条件：Rust **1.99.0** MSVC 工具链（`rust-toolchain.toml` 已固定版本；egui/eframe 0.38 要求 rustc ≥ 1.95）；不需要 GMP、CMake、Node、WebView2 等额外环境。
 - 首次构建需要联网拉取 crates.io 依赖；依赖缓存预热后可 `cargo build --release --offline --locked`。
 - `.cargo/config.toml` 已为目标开启 `+crt-static`，保证目标机无需 VC++ 运行库。
-- **`vendor/cookie` 目录**：wry 依赖的 `cookie` crate 原带一个仅用于 nightly `doc_cfg` 检测的构建脚本，在部分国产安全软件（如 360 主动防御）下会因拦截新编译的可执行文件而导致构建失败。此处把该 crate 本地 vendor、移除该构建脚本（功能不受影响）并通过 `[patch.crates-io]` 指向，详见 `vendor/cookie/VENDORED.md`。
-- 该目录**必须随仓库提交**：`Cargo.lock` 中 cookie 为 path 依赖，删除后无法构建。
-- 如果安全软件仍然拦截，请把项目目录（以及 `%USERPROFILE%\.cargo`）加入信任区，或在构建/运行时临时关闭主动防御。
+- `build.rs` 使用 `winresource` 把 `static/bignum.ico` 写入 exe 资源（资源管理器文件图标）；若环境缺少 `rc.exe`，构建会打印警告并跳过图标资源，不影响程序运行。
 
 ### 目录结构
 
 ```
 bignumcalc\
-├── Cargo.toml              依赖与编译配置（含 [patch.crates-io]）
+├── Cargo.toml              依赖与编译配置
+├── build.rs                Windows 资源（exe 图标、版本信息）
 ├── .cargo\config.toml      静态 CRT 配置（便携关键）
 ├── src\
-│   ├── main.rs             窗口、WebView2、IPC、剪贴板/导出、冒烟钩子
+│   ├── main.rs             入口：窗口选项、图标解码/重着色、eframe 启动
+│   ├── app.rs              egui 界面、计算线程、剪贴板/导出、历史与持久化、冒烟钩子
 │   └── engine.rs           表达式词法/语法/求值内核与结果格式化（含单元测试）
-├── ui\
-│   ├── index.html          界面结构（表达式输入 + 计算器键盘 + 三区仪表盘）
-│   ├── style.css           设计令牌、布局、状态与动效
-│   └── app.js              键盘输入、交互、弹簧动画、历史记录、IPC 消息处理
+├── static\
+│   ├── IonCalculator.png   应用图标源图（编译期嵌入，用于窗口图标与品牌标记）
+│   └── bignum.ico          多尺寸 exe 文件图标
 ├── .github\workflows\      CI 与 Release 自动化
 ├── scripts\package-release.ps1  本地打包脚本（生成 dist-release\*.zip + SHA256）
 ├── THIRD_PARTY_NOTICES.md  第三方许可证与声明
-├── CHANGELOG.md            版本记录
-└── vendor\cookie\          构建拦截规避（见 vendor\cookie\VENDORED.md）
+└── CHANGELOG.md            版本记录
 ```
 
-> 发布产物（exe、便携包 zip、WebView2 引导程序）不进入 git 历史，统一通过 [GitHub Releases](https://github.com/lcr12512/Bignum_calc_in_rust/releases) 分发。
+> 发布产物（exe、便携包 zip）不进入 git 历史，统一通过 [GitHub Releases](https://github.com/lcr12512/Bignum_calc_in_rust/releases) 分发。
 > 本地打包：`powershell -ExecutionPolicy Bypass -File .\scripts\package-release.ps1 -Tag v0.1.0`
 
 ---
 
 ## 8. 验证记录
 
-- **单元测试**：`cargo test --locked` 共 **30 项**（24 项引擎 + 6 项外壳），**29 通过 / 1 项 `#[ignore]`**（大规模乘法上限测试，需手动 `cargo test --release -- --ignored` 运行）。覆盖 300 万位乘方、阶乘（含 1000! 已知前缀）、**Stirling 对数阶乘与精确值逐位比对（100000!）**、**6.02e23! 位数与对数前缀校验**、**超大阶乘对数域算术（乘除还原、阶乘比、乘方、ln、加减主项合成、相同量级求差报错、多项式系数）**、**定积分（多项式、1/x、无穷限高斯 √π、幂律衰减 1/x²、区间反向取负、错误路径）**、精确与近似求和、数值导数、自然/常用/任意底对数、e 与 π 常数、隐式乘法与科学计数法、带余除法的精确商余、错误路径（除零、负数阶乘、超出上限、未绑定变量）；另有 **2026-10 新增的 12 项回归测试**：嵌套深度守卫、2 MiB 线程下长链/阶乘链不崩溃、表达式长度上限、Real 溢出拒绝、对数域减法符号、求和 i64 边界、0 的负次幂、负数对数域、对数域求和、求和变量作用域、科学计数法指数下溢、乘法上限。
-- **安全与健壮性加固（2026-10）**：WebView2 导航白名单 + 关闭外部拖放 + IPC 来源校验 + CSP/`nosniff`；IPC 表达式 4096 字符硬上限；worker panic 兜底与 300 秒无进度看门狗；Mutex 中毒容错；历史记录保存完整表达式并对本地数据做 schema 校验。
+- **单元测试**：`cargo test --locked` 共 **30 项**（24 项引擎 + 6 项外壳），**29 通过 / 1 项 `#[ignore]`**（大规模乘法上限测试，需手动 `cargo test --release -- --ignored` 运行）。引擎覆盖 300 万位乘方、阶乘（含 1000! 已知前缀）、**Stirling 对数阶乘与精确值逐位比对（100000!）**、**6.02e23! 位数与对数前缀校验**、**超大阶乘对数域算术**、**定积分**、精确与近似求和、数值导数、自然/常用/任意底对数、e 与 π 常数、隐式乘法与科学计数法、带余除法的精确商余、错误路径；外壳覆盖图标解码/重着色、千分位格式化、按字符截断与历史数据校验。
+- **安全与健壮性**：界面不再加载任何网页内容（无 WebView、无 IPC、无 CSP 注入面）；表达式 4096 字符硬上限；worker panic 兜底与 300 秒无进度看门狗；Mutex 中毒容错；历史记录读取时做 schema 校验。
 - **端到端 GUI 冒烟**（每项均自动复制结果到剪贴板后校验）：
   - `10^3000000` → 3,000,001 位精确整数；
   - `10000!` → 35,660 位精确整数；
@@ -334,6 +328,7 @@ bignumcalc\
 - 对数域中的加/减是主项合成：量级差超过有效数字的小项会被忽略（结果附注会说明）；两项量级过于接近时求差会报错，需提高有效数字或改写表达式。乘、除、乘方则不受此限，在对数域中保持精度；对数域量级的项**可以参与求和**（结果保留所选有效数字）。
 - 数值积分为近似值：tanh-sinh 对光滑函数与端点奇异性收敛极快，但对剧烈振荡（如 `sin(1/x)`）或不可积函数可能在层数/时间预算内不收敛并给出明确报错；积分精度上限 80 位有效数字；**一次计算内的所有积分共享** 20 万次求值 / 120 秒预算（嵌套积分不再各自重置）。
 - 求和/乘方/乘法结果上限为 1 亿位，超出会给出预计位数并拒绝执行。
+- 屏幕键盘按键追加到表达式末尾；需要在中途插入请使用键盘光标。
 
 ---
 
@@ -346,11 +341,11 @@ bignumcalc\
 ## 11. 安全
 
 请勿用公开 Issue 报告安全漏洞，流程见 [SECURITY.md](SECURITY.md)。
-程序不联网上报、不写注册表，仅使用 `%LOCALAPPDATA%\BIGNUM\` 存放 WebView2 缓存与历史记录。
+程序不联网上报、不写注册表，仅使用 `%LOCALAPPDATA%\BIGNUM\state.json` 存放界面状态与历史记录。
 
 ## 12. 致谢
 
 - [dashu](https://github.com/cmpute/dashu)：纯 Rust 任意精度数值库，本项目的计算内核
-- [tao](https://github.com/tauri-apps/tao) / [wry](https://github.com/tauri-apps/wry)：窗口与 WebView2 外壳
+- [egui](https://github.com/emilk/egui) / [eframe](https://github.com/emilk/egui/tree/main/crates/eframe)：立即模式 GUI 与原生窗口外壳
 - [arboard](https://github.com/1Password/arboard) / [rfd](https://github.com/PolyMeilex/rfd)：剪贴板与原生文件对话框
 - 以及 `Cargo.lock` 中全部开源依赖的作者（见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)）

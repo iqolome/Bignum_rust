@@ -2,10 +2,7 @@ name: CI
 
 # 每次 push / PR 都在 Windows 上完整验证：格式、Clippy、单元测试、Release 构建。
 #
-# 2026-10-25 本地实测基线（供排查）：
-#   - fmt / clippy(-D warnings) / test(30 项) / release build 全部通过
-#   - 冷构建参考：test ~118 s + clippy ~24 s + release ~48 s，timeout 30 分钟足够
-#   - vendor/cookie 有 4 条依赖告警，被 cap-lints 限制，不会让本工作流失败
+# egui/eframe 0.38 的依赖图较大，冷构建（含 wgpu）约需 5–10 分钟，30 分钟超时仍然够用。
 on:
   push:
     branches: [main, master]

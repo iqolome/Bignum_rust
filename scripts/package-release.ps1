@@ -1,19 +1,16 @@
-﻿#Requires -Version 5.1
+#Requires -Version 5.1
 <#
 .SYNOPSIS
     在本地构建 BIGNUM 的 Windows 便携包（与 .github/workflows/release.yml 行为一致）。
 
 .DESCRIPTION
     1. 校验工作区与工具链；2. 跑格式检查、测试与 Release 构建；
-    3. 组装便携包（exe + 文档 + 可选 WebView2 官方引导程序）；
+    3. 组装便携包（exe + 文档）；
     4. 生成 zip 与 SHA256 校验文件。
     产物写入仓库根目录下的 dist-release\（已加入 .gitignore，不会污染 git 历史）。
 
 .PARAMETER Tag
     版本标签，例如 v0.1.0。用作 zip 文件名。
-
-.PARAMETER SkipWebView2
-    不在线下载 MicrosoftEdgeWebview2Setup.exe（离线构建或不需要首次安装引导时使用）。
 
 .PARAMETER SkipTest
     跳过 cargo test（仅在你已单独验证过时使用）。
@@ -31,7 +28,6 @@ param(
     [ValidatePattern('^v\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$')]
     [string]$Tag,
 
-    [switch]$SkipWebView2,
     [switch]$SkipTest
 )
 
@@ -57,7 +53,7 @@ if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) {
 Write-Host ("rustc: " + (rustc --version))
 Write-Host ("cargo: " + (cargo --version))
 
-foreach ($required in @('Cargo.toml', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'vendor\cookie')) {
+foreach ($required in @('Cargo.toml', 'LICENSE', 'README.md', 'THIRD_PARTY_NOTICES.md', 'static\bignum.ico')) {
     if (-not (Test-Path $required)) {
         throw "缺少必需文件/目录：$required。请先按 README.md 的「从源码构建」与 CONTRIBUTING.md 完成仓库准备。"
     }
@@ -107,20 +103,6 @@ New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
 Copy-Item $exe $stage
 Copy-Item 'README.md', 'LICENSE', 'THIRD_PARTY_NOTICES.md' $stage
-
-if (-not $SkipWebView2) {
-    Write-Step "下载 WebView2 官方引导程序（Microsoft Evergreen Bootstrapper）"
-    $bootstrapper = Join-Path $stage 'MicrosoftEdgeWebview2Setup.exe'
-    try {
-        Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' `
-            -OutFile $bootstrapper -UseBasicParsing -TimeoutSec 120
-        Write-Host ("已下载：" + $bootstrapper + "（" + (Get-Item $bootstrapper).Length + " 字节）")
-    } catch {
-        Write-Warning "下载 WebView2 引导程序失败：$($_.Exception.Message)。已跳过，便携包仍可分发（程序会提示官方下载地址）。"
-    }
-} else {
-    Write-Host "按参数跳过 WebView2 引导程序。"
-}
 
 $zip = Join-Path $outDir "$name.zip"
 if (Test-Path $zip) { Remove-Item -Force $zip }

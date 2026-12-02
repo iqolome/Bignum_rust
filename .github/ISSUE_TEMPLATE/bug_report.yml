@@ -55,6 +55,6 @@ body:
     id: extra
     attributes:
       label: 补充信息
-      description: 是否安装/升级过 WebView2、是否使用安全软件、是否首次启动等
+      description: Windows 版本、显卡/驱动、是否使用安全软件、是否首次启动、是否为便携包等
     validations:
       required: false

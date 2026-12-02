@@ -5,6 +5,21 @@
 
 ## [Unreleased]
 
+### 变更
+
+- **界面改为原生 egui**：移除 tao + wry + WebView2 外壳与 `ui/` 下的 HTML/CSS/JS，
+  改用 eframe 0.38 / egui 0.38 直接绘制；不再需要 WebView2 运行时，也没有 IPC 与 CSP 注入面
+- **新增应用图标**：`static/IonCalculator.png` 编译期嵌入并重着色为暖铜色，用于窗口/任务栏图标与界面品牌标记；
+  `static/bignum.ico` 经 `build.rs`（winresource）写入 exe 文件资源
+- **界面状态持久化**：由 WebView `localStorage` 改为 `%LOCALAPPDATA%\BIGNUM\state.json`
+- 便携包不再包含 `MicrosoftEdgeWebview2Setup.exe`；CI/Release 与本地打包脚本同步更新
+- 依赖清理：移除 `tao`、`wry` 与为 wry 规避构建拦截的 `vendor/cookie`，新增 `eframe`、`winresource`
+
+### 保留
+
+- 计算内核、表达式语义、精度与上限保护完全不变；复制/导出、历史回填、进度与耗时、看门狗、
+  `BIGNUM_SMOKE` 冒烟钩子继续可用（冒烟结果同时向 stderr 打印）
+
 ## [0.1.0] — 首个开源版本
 
 ### 新增
